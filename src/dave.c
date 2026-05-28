@@ -63,6 +63,16 @@
 #define TILE_HAZARD     0x10   /* kills Dave       */
 #define TILE_PLATFORM   0x20   /* one-way: solid from above, passable from below */
 
+/* Tile base indices for 2x2 (16x16) originals: TL=base, TR=base+1, BL=base+2, BR=base+3 */
+#define TBASE_SKY       0    /* empty sky           */
+#define TBASE_WALL      4    /* red brick wall      */
+#define TBASE_PLATFORM  8    /* girder platform     */
+#define TBASE_WATER     16   /* water hazard        */
+#define TBASE_FIRE      20   /* fire hazard (map)   */
+#define TBASE_DIAMOND   128  /* blue diamond        */
+#define TBASE_KEY       132  /* trophy / key        */
+#define TBASE_DOOR      136  /* exit door           */
+
 /* physics */
 #define DAVE_SPEED      1
 #define JUMP_FRAMES     40
@@ -268,12 +278,12 @@ static void level_init(unsigned char lv) {
 
     /* Dave starting position (scaled from 640x480 → 256x192, ~0.4) */
     /* see per-level start below */
-    /* Dave start position per level (from original DAVE.EXE, scaled 2x) */
+    /* Dave start position from DAVE.EXE init state, scaled 2x */
     {
-        static const unsigned char dave_start_px[3]  = {32, 16, 16};
-        static const unsigned char dave_start_smsrow[3] = {17, 17, 11};
-        dave.px = dave_start_px[lv];
-        dave.py = (signed int)dave_start_smsrow[lv] * 8 - 16;
+        static const unsigned int dave_px_tbl[3] = {32, 16, 16};
+        static const unsigned int dave_py_tbl[3] = {128, 128, 80};
+        dave.px = (signed int)dave_px_tbl[lv];
+        dave.py = (signed int)dave_py_tbl[lv];
     }
     dave.dir      = 1;
     dave.frame    = 0;
@@ -286,12 +296,12 @@ static void level_init(unsigned char lv) {
     {
         /* coin positions per level – tile coords */
         static const unsigned char coin_pos[3][10][2] = {
-            /* level 0 (orig lv1 house): diamonds in rooms */
-            {{2,3},{6,5},{14,5},{30,5},{2,9},{6,9},{14,9},{2,13},{6,13},{18,13}},
+            /* level 0 (orig lv1): house diamonds, TL positions */
+            {{2,3},{6,5},{14,5},{30,5},{2,9},{6,9},{14,9},{2,13},{6,13},{14,13}},
             /* level 1 (orig lv2): gems on platforms */
-            {{2,3},{14,3},{14,11},{30,11},{16,15},{2,15},{14,15},{2,17},{14,17},{2,9}},
-            /* level 2 (orig lv3): gems near start row */
-            {{4,7},{6,7},{10,7},{14,7},{20,7},{26,7},{4,8},{6,8},{10,8},{14,8}},
+            {{2,3},{14,3},{16,15},{20,15},{16,17},{20,17},{2,15},{14,11},{2,17},{14,17}},
+            /* level 2 (orig lv3): gems near start */
+            {{8,7},{10,7},{14,7},{20,7},{8,8},{10,8},{14,8},{20,8},{4,7},{4,8}},
         };
         for (i = 0; i < 10; i++) {
             coins[i].tile_x    = coin_pos[lv][i][0];
@@ -392,9 +402,14 @@ static void dave_update(unsigned int keys) {
         if (!edge_solid(dave.px + 1, dave.py + 16 + GRAVITY_SPEED, 4, 0, 4)) {
             dave.py += GRAVITY_SPEED;
         } else {
-            /* snap: align py so that py+16 is exactly on tile boundary */
-            while (!edge_solid(dave.px + 1, dave.py + 16, 4, 0, 4))
-                dave.py++;
+            /* snap down 1px at a time until bottom edge touches solid */
+            {
+                unsigned char snap;
+                for (snap = 0; snap < 8; snap++) {
+                    if (edge_solid(dave.px + 1, dave.py + 16, 4, 0, 4)) break;
+                    dave.py++;
+                }
+            }
         }
     }
 
