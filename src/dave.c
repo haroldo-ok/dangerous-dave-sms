@@ -37,8 +37,8 @@
 #define SCREEN_H        192
 #define TILE_W          8
 #define TILE_H          8
-#define MAP_COLS        32
-#define MAP_ROWS        22     /* playfield rows (rows 22-23 = HUD) */
+#define MAP_COLS    80  /* 40 orig cols x2 */
+#define MAP_ROWS    22     /* playfield rows (rows 22-23 = HUD) */
 
 /* sprite tile indices */
 #define SPR_DAVE_R0     192    /* right walk frame 0, top-left tile */
@@ -125,6 +125,9 @@ static Coin    coins[10];
 static Coin    key_item;
 
 static unsigned char current_level;
+static unsigned int  camera_x;        /* camera left edge in SMS pixels (multiple of 8) */
+#define SCREEN_TILE_W   32            /* SMS screen = 32 tiles = 256px wide */
+#define LEVEL_SMS_COLS  80            /* map width in SMS tile columns */
 static unsigned char lives;
 static unsigned int  score;
 static unsigned char level_complete;
@@ -204,11 +207,18 @@ static unsigned char tile_blocks_up(signed int px, signed int py) {
 }
 
 static void tile_clear_at(unsigned char tx, unsigned char ty) {
-    unsigned int idx = (ty * (unsigned int)MAP_COLS + tx) * 2;
-    /* write blank tile to VRAM and clear flag byte in RAM */
-    ram_map[idx]     = 0;
-    ram_map[idx + 1] = 0;
-    SMS_setTileatXY(tx, ty, 0);
+    /* Each collectible is a 2x2 block of SMS tiles — clear all four */
+    unsigned char dx, dy;
+    for (dy = 0; dy < 2; dy++) {
+        for (dx = 0; dx < 2; dx++) {
+            unsigned char cx = tx + dx;
+            unsigned char cy = ty + dy;
+            unsigned int idx = (cy * (unsigned int)MAP_COLS + cx) * 2;
+            ram_map[idx]     = 0;
+            ram_map[idx + 1] = 0;
+            SMS_setTileatXY(cx, cy, 0);
+        }
+    }
 }
 
 /* ── score ──────────────────────────────────────────────────── */
@@ -251,6 +261,7 @@ static void level_init(unsigned char lv) {
 
     current_level  = lv;
     level_complete = 0;
+    camera_x       = 0;
     key_collected  = 0;
     bullet.active  = 0;
 
@@ -261,19 +272,16 @@ static void level_init(unsigned char lv) {
         unsigned int j;
         for (j = 0; j < sz; j++) ram_map[j] = src[j];
     }
-    /* Upload tilemap to VDP: each SMS name table entry is 2 bytes (word).
-     * Low byte = tile index 0-255, high byte = VDP flags (0 = normal).
-     * Our ram_map stores [tile_lo, game_flags_hi]; we must pass only
-     * tile_lo as the low word byte and 0x00 as the VDP flags byte.
-     * SMS_loadTileMap expects the raw VDP word pairs. We build them here. */
+    /* Upload first 32 columns of the 80-col map to VDP name table.
+     * VDP name table = 32 cols × 28 rows. We fill rows 0-21. */
     {
-        static unsigned char vdp_map[MAP_COLS * MAP_ROWS * 2];
-        unsigned int t;
-        for (t = 0; t < (unsigned int)(MAP_COLS * MAP_ROWS); t++) {
-            vdp_map[t * 2]     = ram_map[t * 2];      /* tile index */
-            vdp_map[t * 2 + 1] = 0x00;                /* VDP flags  */
+        unsigned char r, c;
+        for (r = 0; r < MAP_ROWS; r++) {
+            for (c = 0; c < SCREEN_TILE_W; c++) {
+                unsigned int idx = ((unsigned int)r * MAP_COLS + c) * 2;
+                SMS_setTileatXY(c, r, ram_map[idx]);
+            }
         }
-        SMS_loadTileMap(0, 0, vdp_map, (unsigned int)(MAP_COLS * MAP_ROWS * 2));
     }
 
     /* Dave starting position (scaled from 640x480 → 256x192, ~0.4) */
@@ -296,12 +304,12 @@ static void level_init(unsigned char lv) {
     {
         /* coin positions per level – tile coords */
         static const unsigned char coin_pos[3][10][2] = {
-            /* level 0 (orig lv1): house diamonds, TL positions */
-            {{2,3},{6,5},{14,5},{30,5},{2,9},{6,9},{14,9},{2,13},{6,13},{14,13}},
-            /* level 1 (orig lv2): gems on platforms */
-            {{2,3},{14,3},{16,15},{20,15},{16,17},{20,17},{2,15},{14,11},{2,17},{14,17}},
-            /* level 2 (orig lv3): gems near start */
-            {{8,7},{10,7},{14,7},{20,7},{8,8},{10,8},{14,8},{20,8},{4,7},{4,8}},
+            /* level 0: house diamonds (world tile coords) */
+            {{2,3},{34,3},{6,5},{14,5},{2,9},{6,9},{34,9},{2,13},{6,13},{14,13}},
+            /* level 1: gems */
+            {{2,3},{14,3},{40,3},{56,11},{14,11},{2,15},{40,15},{56,15},{2,17},{14,17}},
+            /* level 2: gems near start */
+            {{74,9},{12,17},{8,7},{10,7},{14,7},{20,7},{24,7},{28,7},{32,7},{36,7}},
         };
         for (i = 0; i < 10; i++) {
             coins[i].tile_x    = coin_pos[lv][i][0];
@@ -312,7 +320,7 @@ static void level_init(unsigned char lv) {
 
     /* key position */
     {
-        static const unsigned char key_pos[3][2] = {{22,5},{26,11},{10,17}};
+        static const unsigned char key_pos[3][2] = {{22,5},{26,11},{14,17}};
         key_item.tile_x    = key_pos[lv][0];
         key_item.tile_y    = key_pos[lv][1];
         key_item.collected = 0;
@@ -393,10 +401,11 @@ static void dave_update(unsigned int keys) {
     if (dave.jump_left) {
         if (can_up) {
             dave.py -= DAVE_SPEED;
+            dave.jump_left--;
         } else {
-            dave.jump_left = 0;  /* hit ceiling */
+            /* Hit ceiling — stop jump immediately, no decrement (avoids 0-- = 255) */
+            dave.jump_left = 0;
         }
-        dave.jump_left--;
     } else if (!on_ground) {
         /* gravity */
         if (!edge_solid(dave.px + 1, dave.py + 16 + GRAVITY_SPEED, 4, 0, 4)) {
@@ -422,7 +431,7 @@ static void dave_update(unsigned int keys) {
 
     /* clamp to screen */
     if (dave.px < 0)         dave.px = 0;
-    if (dave.px > SCREEN_W - 16) dave.px = SCREEN_W - 16;
+    if (dave.px > (signed int)(LEVEL_SMS_COLS * 8 - 16)) dave.px = (signed int)(LEVEL_SMS_COLS * 8 - 16);
     if (dave.py < 0)         dave.py = 0;
     if (dave.py > MAP_ROWS * TILE_H - 16) dave.py = MAP_ROWS * TILE_H - 16;
 
@@ -535,8 +544,11 @@ static void sprites_draw(void) {
 
     SMS_initSprites();
 
-    /* Dave: 2x2 sprite (uses four 8x8 hardware sprites via adjoining) */
+    /* Dave: 2x2 sprite. Screen position = world position - camera_x */
     if (dave.alive) {
+        signed int dave_screen_x = dave.px - (signed int)camera_x;
+        /* Only draw if on screen */
+        if (dave_screen_x > -16 && dave_screen_x < 256) {
         unsigned char f = dave.frame / 10;  /* 0, 1, 2 */
         if (dave.jump_left) {
             dave_tile = (dave.dir == 0) ? SPR_DAVE_JUMPL : SPR_DAVE_JUMP;
@@ -549,20 +561,22 @@ static void sprites_draw(void) {
         }
 
         /* top row: two side-by-side 8x8 sprites */
-        SMS_addSprite((unsigned char)dave.px,      (unsigned char)dave.py,      dave_tile);
-        SMS_addSprite((unsigned char)(dave.px + 8),(unsigned char)dave.py,      dave_tile + 1);
+        SMS_addSprite((unsigned char)dave_screen_x, (unsigned char)dave.py,     dave_tile);
+        SMS_addSprite((unsigned char)(dave_screen_x + 8),(unsigned char)dave.py, dave_tile + 1);
         /* bottom row */
-        SMS_addSprite((unsigned char)dave.px,      (unsigned char)(dave.py + 8),dave_tile + 2);
-        SMS_addSprite((unsigned char)(dave.px + 8),(unsigned char)(dave.py + 8),dave_tile + 3);
+        SMS_addSprite((unsigned char)dave_screen_x, (unsigned char)(dave.py + 8),dave_tile + 2);
+        SMS_addSprite((unsigned char)(dave_screen_x + 8),(unsigned char)(dave.py + 8),dave_tile + 3);
+        } /* on-screen check */
     }
 
     /* Enemy: 2x2 sprite (4 tiles) like Dave */
     if (enemy.alive) {
+        signed int esx = enemy.px - (signed int)camera_x;
         unsigned char et = (enemy.angle & 0x10) ? SPR_ENEMY1 : SPR_ENEMY0;
-        SMS_addSprite((unsigned char)enemy.px,      (unsigned char)enemy.py,      et);
-        SMS_addSprite((unsigned char)(enemy.px + 8),(unsigned char)enemy.py,      et + 1);
-        SMS_addSprite((unsigned char)enemy.px,      (unsigned char)(enemy.py + 8),et + 2);
-        SMS_addSprite((unsigned char)(enemy.px + 8),(unsigned char)(enemy.py + 8),et + 3);
+        SMS_addSprite((unsigned char)esx,      (unsigned char)enemy.py,      et);
+        SMS_addSprite((unsigned char)(esx + 8),(unsigned char)enemy.py,      et + 1);
+        SMS_addSprite((unsigned char)esx,      (unsigned char)(enemy.py + 8),et + 2);
+        SMS_addSprite((unsigned char)(esx + 8),(unsigned char)(enemy.py + 8),et + 3);
     } else if (enemy.exploding) {
         unsigned char et = (enemy.expl_timer & 0x04) ? SPR_EXPL0 : SPR_EXPL1;
         SMS_addSprite((unsigned char)enemy.px,      (unsigned char)enemy.py,      et);
@@ -573,7 +587,7 @@ static void sprites_draw(void) {
 
     /* Bullet */
     if (bullet.active) {
-        SMS_addSprite((unsigned char)bullet.px, (unsigned char)bullet.py, SPR_BULLET);
+        SMS_addSprite((unsigned char)(bullet.px - (signed int)camera_x), (unsigned char)bullet.py, SPR_BULLET);
     }
 
     SMS_copySpritestoSAT();
@@ -689,6 +703,40 @@ void main(void) {
                 level_init(next);
             }
             continue;
+        }
+
+        /* ── camera update ── */
+        {
+            /* Dave's screen-relative X = world px minus camera */
+            signed int dave_screen_x = dave.px - (signed int)camera_x;
+            /* Scroll right: Dave past 3/4 screen and level not at right edge */
+            if (dave_screen_x > 192 && camera_x + 256 < (unsigned int)(LEVEL_SMS_COLS * 8)) {
+                camera_x += 8;
+                /* Load new right-edge column into name table ring buffer */
+                {
+                    unsigned char new_col = (unsigned char)((camera_x / 8 + 31) % LEVEL_SMS_COLS);
+                    unsigned char nt_col  = (unsigned char)((camera_x / 8 + 31) % SCREEN_TILE_W);
+                    unsigned char r;
+                    for (r = 0; r < MAP_ROWS; r++) {
+                        unsigned int idx = ((unsigned int)r * MAP_COLS + new_col) * 2;
+                        SMS_setTileatXY(nt_col, r, ram_map[idx]);
+                    }
+                }
+            }
+            /* Scroll left: Dave past 1/4 screen and not at left edge */
+            else if (dave_screen_x < 64 && camera_x >= 8) {
+                camera_x -= 8;
+                {
+                    unsigned char new_col = (unsigned char)((camera_x / 8) % LEVEL_SMS_COLS);
+                    unsigned char nt_col  = (unsigned char)((camera_x / 8) % SCREEN_TILE_W);
+                    unsigned char r;
+                    for (r = 0; r < MAP_ROWS; r++) {
+                        unsigned int idx = ((unsigned int)r * MAP_COLS + new_col) * 2;
+                        SMS_setTileatXY(nt_col, r, ram_map[idx]);
+                    }
+                }
+            }
+            SMS_setBGScrollX((unsigned char)(256 - ((camera_x) & 0xFF)));
         }
 
         /* ── render ── */
