@@ -64,9 +64,9 @@
 #define TILE_PLATFORM   0x20   /* one-way: solid from above, passable from below */
 
 /* physics */
-#define DAVE_SPEED      2
-#define JUMP_FRAMES     28
-#define GRAVITY_SPEED   2
+#define DAVE_SPEED      1
+#define JUMP_FRAMES     40
+#define GRAVITY_SPEED   1
 #define BULLET_SPEED    4
 #define ENEMY_ORBIT_R   14     /* enemy orbit radius in pixels */
 
@@ -268,13 +268,12 @@ static void level_init(unsigned char lv) {
 
     /* Dave starting position (scaled from 640x480 → 256x192, ~0.4) */
     /* see per-level start below */
-    /* Dave start position per level (from original DAVE.EXE init state data) */
+    /* Dave start position per level (from original DAVE.EXE, scaled 2x) */
     {
-        static const unsigned char dave_start_px[3] = {24, 16, 16};  /* col*8 */
-        static const unsigned char dave_start_row[3] = {17, 17, 11}; /* SMS tile row */
+        static const unsigned char dave_start_px[3]  = {32, 16, 16};
+        static const unsigned char dave_start_smsrow[3] = {17, 17, 11};
         dave.px = dave_start_px[lv];
-        /* Position Dave just above the floor of his starting row */
-        dave.py = (signed int)dave_start_row[lv] * 8 - 16;
+        dave.py = (signed int)dave_start_smsrow[lv] * 8 - 16;
     }
     dave.dir      = 1;
     dave.frame    = 0;
@@ -287,12 +286,12 @@ static void level_init(unsigned char lv) {
     {
         /* coin positions per level – tile coords */
         static const unsigned char coin_pos[3][10][2] = {
-            /* level 0 (orig lv1): house diamonds */
-            {{2,3},{18,3},{4,5},{8,5},{16,5},{4,6},{8,6},{16,6},{2,9},{18,9}},
-            /* level 1 (orig lv2): scattered gems */
-            {{2,3},{8,3},{21,3},{9,15},{17,15},{29,11},{2,9},{2,10},{8,9},{8,10}},
-            /* level 2 (orig lv3): none mapped as coins (level has gun/jetpack) */
-            {{4,9},{4,10},{8,9},{8,10},{12,9},{12,10},{16,9},{16,10},{20,9},{20,10}},
+            /* level 0 (orig lv1 house): diamonds in rooms */
+            {{2,3},{6,5},{14,5},{30,5},{2,9},{6,9},{14,9},{2,13},{6,13},{18,13}},
+            /* level 1 (orig lv2): gems on platforms */
+            {{2,3},{14,3},{14,11},{30,11},{16,15},{2,15},{14,15},{2,17},{14,17},{2,9}},
+            /* level 2 (orig lv3): gems near start row */
+            {{4,7},{6,7},{10,7},{14,7},{20,7},{26,7},{4,8},{6,8},{10,8},{14,8}},
         };
         for (i = 0; i < 10; i++) {
             coins[i].tile_x    = coin_pos[lv][i][0];
@@ -303,7 +302,7 @@ static void level_init(unsigned char lv) {
 
     /* key position */
     {
-        static const unsigned char key_pos[3][2] = {{12,5},{14,11},{8,17}};
+        static const unsigned char key_pos[3][2] = {{22,5},{26,11},{10,17}};
         key_item.tile_x    = key_pos[lv][0];
         key_item.tile_y    = key_pos[lv][1];
         key_item.collected = 0;
