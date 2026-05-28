@@ -1,0 +1,11 @@
+/data.*
+/*.ihx
+/*.lk
+/*.lst
+/*.map
+/*.noi
+/*.rel
+/*.sym
+/*.asm
+/*.sav
+/*.sms
