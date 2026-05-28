@@ -37,8 +37,8 @@
 #define SCREEN_H        192
 #define TILE_W          8
 #define TILE_H          8
-#define MAP_COLS        32
-#define MAP_ROWS        22     /* playfield rows (rows 22-23 = HUD) */
+#define MAP_COLS    96  /* 48 orig cols x2, shared by all levels */
+#define MAP_ROWS    22     /* playfield rows (rows 22-23 = HUD) */
 
 /* sprite tile indices */
 #define SPR_DAVE_R0     192    /* right walk frame 0, top-left tile */
@@ -63,10 +63,20 @@
 #define TILE_HAZARD     0x10   /* kills Dave       */
 #define TILE_PLATFORM   0x20   /* one-way: solid from above, passable from below */
 
+/* Tile base indices for 2x2 (16x16) originals: TL=base, TR=base+1, BL=base+2, BR=base+3 */
+#define TBASE_SKY       0    /* empty sky           */
+#define TBASE_WALL      4    /* red brick wall      */
+#define TBASE_PLATFORM  8    /* girder platform     */
+#define TBASE_WATER     16   /* water hazard        */
+#define TBASE_FIRE      20   /* fire hazard (map)   */
+#define TBASE_DIAMOND   128  /* blue diamond        */
+#define TBASE_KEY       132  /* trophy / key        */
+#define TBASE_DOOR      136  /* exit door           */
+
 /* physics */
-#define DAVE_SPEED      2
-#define JUMP_FRAMES     28
-#define GRAVITY_SPEED   2
+#define DAVE_SPEED      1
+#define JUMP_FRAMES     40
+#define GRAVITY_SPEED   1
 #define BULLET_SPEED    4
 #define ENEMY_ORBIT_R   14     /* enemy orbit radius in pixels */
 
@@ -115,6 +125,9 @@ static Coin    coins[10];
 static Coin    key_item;
 
 static unsigned char current_level;
+static unsigned int  camera_x;        /* camera left edge in SMS pixels (multiple of 8) */
+#define SCREEN_TILE_W   32            /* SMS screen = 32 tiles = 256px wide */
+#define LEVEL_SMS_COLS  level_sms_cols[current_level]  /* per-level width */
 static unsigned char lives;
 static unsigned int  score;
 static unsigned char level_complete;
@@ -194,11 +207,20 @@ static unsigned char tile_blocks_up(signed int px, signed int py) {
 }
 
 static void tile_clear_at(unsigned char tx, unsigned char ty) {
-    unsigned int idx = (ty * (unsigned int)MAP_COLS + tx) * 2;
-    /* write blank tile to VRAM and clear flag byte in RAM */
-    ram_map[idx]     = 0;
-    ram_map[idx + 1] = 0;
-    SMS_setTileatXY(tx, ty, 0);
+    /* Each collectible is a 2x2 block of SMS tiles — clear all four.
+     * SMS_setTileatXY addresses the VDP name table (32 cols, ring buffer).
+     * Name table col = world_col % 32. */
+    unsigned char dx, dy;
+    for (dy = 0; dy < 2; dy++) {
+        for (dx = 0; dx < 2; dx++) {
+            unsigned char wx = tx + dx;  /* world tile col */
+            unsigned char wy = ty + dy;  /* world tile row */
+            unsigned int idx = (wy * (unsigned int)MAP_COLS + wx) * 2;
+            ram_map[idx]     = 0;
+            ram_map[idx + 1] = 0;
+            SMS_setTileatXY(wx % 32, wy, 0);  /* ring-buffer col */
+        }
+    }
 }
 
 /* ── score ──────────────────────────────────────────────────── */
@@ -241,6 +263,7 @@ static void level_init(unsigned char lv) {
 
     current_level  = lv;
     level_complete = 0;
+    camera_x       = 0;
     key_collected  = 0;
     bullet.active  = 0;
 
@@ -251,24 +274,27 @@ static void level_init(unsigned char lv) {
         unsigned int j;
         for (j = 0; j < sz; j++) ram_map[j] = src[j];
     }
-    /* Upload tilemap to VDP: each SMS name table entry is 2 bytes (word).
-     * Low byte = tile index 0-255, high byte = VDP flags (0 = normal).
-     * Our ram_map stores [tile_lo, game_flags_hi]; we must pass only
-     * tile_lo as the low word byte and 0x00 as the VDP flags byte.
-     * SMS_loadTileMap expects the raw VDP word pairs. We build them here. */
+    /* Upload first 32 columns of the 80-col map to VDP name table.
+     * VDP name table = 32 cols × 28 rows. We fill rows 0-21. */
     {
-        static unsigned char vdp_map[MAP_COLS * MAP_ROWS * 2];
-        unsigned int t;
-        for (t = 0; t < (unsigned int)(MAP_COLS * MAP_ROWS); t++) {
-            vdp_map[t * 2]     = ram_map[t * 2];      /* tile index */
-            vdp_map[t * 2 + 1] = 0x00;                /* VDP flags  */
+        unsigned char r, c;
+        for (r = 0; r < MAP_ROWS; r++) {
+            for (c = 0; c < SCREEN_TILE_W; c++) {
+                unsigned int idx = ((unsigned int)r * MAP_COLS + c) * 2;
+                SMS_setTileatXY(c, r, ram_map[idx]);
+            }
         }
-        SMS_loadTileMap(0, 0, vdp_map, (unsigned int)(MAP_COLS * MAP_ROWS * 2));
     }
 
     /* Dave starting position (scaled from 640x480 → 256x192, ~0.4) */
-    dave.px        = 16;  /* col 2 = first open tile after left wall */
-    dave.py        = 152;  /* above floor: py+16=168 = row 21 top */
+    /* see per-level start below */
+    /* Dave start position from DAVE.EXE init state, scaled 2x */
+    {
+        static const unsigned int dave_px_tbl[3] = {32, 16, 16};
+        static const unsigned int dave_py_tbl[3] = {128, 128, 80};
+        dave.px = (signed int)dave_px_tbl[lv];
+        dave.py = (signed int)dave_py_tbl[lv];
+    }
     dave.dir      = 1;
     dave.frame    = 0;
     dave.jump_left= 0;
@@ -280,12 +306,12 @@ static void level_init(unsigned char lv) {
     {
         /* coin positions per level – tile coords */
         static const unsigned char coin_pos[3][10][2] = {
-            /* level 0: gems above two platforms */
-            {{5,4},{6,4},{7,4},{8,4},{9,4},{10,4},{16,4},{17,4},{18,4},{19,4}},
-            /* level 1: scattered gems */
-            {{2,3},{3,3},{4,3},{7,3},{8,3},{9,3},{12,3},{13,3},{14,3},{17,3}},
-            /* level 2: upper and lower gems */
-            {{4,3},{5,3},{6,3},{8,3},{9,3},{10,3},{12,3},{13,3},{7,16},{8,16}},
+            /* level 0 (orig lv1 house, 80 SMS cols) */
+            {{2,3},{34,3},{6,5},{14,5},{2,9},{6,9},{34,9},{2,13},{6,13},{14,13}},
+            /* level 1 (orig lv2, 96 SMS cols) — key at (26,11), door at (92,3) */
+            {{2,3},{14,3},{40,3},{2,7},{14,7},{2,11},{40,11},{60,11},{2,15},{40,15}},
+            /* level 2 (orig lv3, 80 SMS cols starting at orig col 60) */
+            {{74,9},{12,17},{8,7},{10,7},{14,7},{20,7},{24,7},{28,7},{32,7},{36,7}},
         };
         for (i = 0; i < 10; i++) {
             coins[i].tile_x    = coin_pos[lv][i][0];
@@ -296,7 +322,7 @@ static void level_init(unsigned char lv) {
 
     /* key position */
     {
-        static const unsigned char key_pos[3][2] = {{28,11},{7,7},{2,8}};
+        static const unsigned char key_pos[3][2] = {{22,5},{26,11},{14,17}};
         key_item.tile_x    = key_pos[lv][0];
         key_item.tile_y    = key_pos[lv][1];
         key_item.collected = 0;
@@ -348,7 +374,6 @@ static unsigned char edge_blocks_up(signed int x0, signed int y0,
 
 static void dave_update(unsigned int keys) {
     unsigned char can_left, can_right, can_up, on_ground;
-    unsigned char tx, ty;
 
     if (!dave.alive) return;
 
@@ -377,18 +402,24 @@ static void dave_update(unsigned int keys) {
     if (dave.jump_left) {
         if (can_up) {
             dave.py -= DAVE_SPEED;
+            dave.jump_left--;
         } else {
-            dave.jump_left = 0;  /* hit ceiling */
+            /* Hit ceiling — stop jump immediately, no decrement (avoids 0-- = 255) */
+            dave.jump_left = 0;
         }
-        dave.jump_left--;
     } else if (!on_ground) {
         /* gravity */
         if (!edge_solid(dave.px + 1, dave.py + 16 + GRAVITY_SPEED, 4, 0, 4)) {
             dave.py += GRAVITY_SPEED;
         } else {
-            /* snap: align py so that py+16 is exactly on tile boundary */
-            while (!edge_solid(dave.px + 1, dave.py + 16, 4, 0, 4))
-                dave.py++;
+            /* snap down 1px at a time until bottom edge touches solid */
+            {
+                unsigned char snap;
+                for (snap = 0; snap < 8; snap++) {
+                    if (edge_solid(dave.px + 1, dave.py + 16, 4, 0, 4)) break;
+                    dave.py++;
+                }
+            }
         }
     }
 
@@ -401,18 +432,24 @@ static void dave_update(unsigned int keys) {
 
     /* clamp to screen */
     if (dave.px < 0)         dave.px = 0;
-    if (dave.px > SCREEN_W - 16) dave.px = SCREEN_W - 16;
+    if (dave.px > (signed int)(LEVEL_SMS_COLS * 8 - 16)) dave.px = (signed int)(LEVEL_SMS_COLS * 8 - 16);
     if (dave.py < 0)         dave.py = 0;
     if (dave.py > MAP_ROWS * TILE_H - 16) dave.py = MAP_ROWS * TILE_H - 16;
 
-    /* collect coins */
-    tx = (unsigned char)((unsigned int)(dave.px + 8) >> 3);
-    ty = (unsigned char)((unsigned int)(dave.py + 8) >> 3);
+    /* collect coins — AABB overlap between Dave (16x16) and collectible (16x16).
+     * Collectible TL tile = (tile_x, tile_y), so its pixel rect is
+     * [tile_x*8 .. tile_x*8+16) x [tile_y*8 .. tile_y*8+16).
+     * Dave world pixel rect = [dave.px .. dave.px+16) x [dave.py .. dave.py+16).
+     * AABB overlap: no gap on either axis. */
     {
         unsigned char i;
         for (i = 0; i < 10; i++) {
-            if (!coins[i].collected &&
-                tx == coins[i].tile_x && ty == coins[i].tile_y) {
+            signed int cx, cy;
+            if (coins[i].collected) continue;
+            cx = (signed int)coins[i].tile_x * 8;
+            cy = (signed int)coins[i].tile_y * 8;
+            if (dave.px + 15 >= cx && dave.px <= cx + 15 &&
+                dave.py + 15 >= cy && dave.py <= cy + 15) {
                 coins[i].collected = 1;
                 tile_clear_at(coins[i].tile_x, coins[i].tile_y);
                 score_add(100);
@@ -422,12 +459,17 @@ static void dave_update(unsigned int keys) {
     }
 
     /* collect key */
-    if (!key_collected &&
-        tx == key_item.tile_x && ty == key_item.tile_y) {
-        key_collected = 1;
-        tile_clear_at(key_item.tile_x, key_item.tile_y);
-        score_add(500);
-        hud_update();
+    {
+        signed int kx = (signed int)key_item.tile_x * 8;
+        signed int ky = (signed int)key_item.tile_y * 8;
+        if (!key_collected &&
+            dave.px + 15 >= kx && dave.px <= kx + 15 &&
+            dave.py + 15 >= ky && dave.py <= ky + 15) {
+            key_collected = 1;
+            tile_clear_at(key_item.tile_x, key_item.tile_y);
+            score_add(500);
+            hud_update();
+        }
     }
 
     /* check door (bottom-right area – tile type TILE_DOOR) */
@@ -514,8 +556,11 @@ static void sprites_draw(void) {
 
     SMS_initSprites();
 
-    /* Dave: 2x2 sprite (uses four 8x8 hardware sprites via adjoining) */
+    /* Dave: 2x2 sprite. Screen position = world position - camera_x */
     if (dave.alive) {
+        signed int dave_screen_x = dave.px - (signed int)camera_x;
+        /* Only draw if on screen */
+        if (dave_screen_x > -16 && dave_screen_x < 256) {
         unsigned char f = dave.frame / 10;  /* 0, 1, 2 */
         if (dave.jump_left) {
             dave_tile = (dave.dir == 0) ? SPR_DAVE_JUMPL : SPR_DAVE_JUMP;
@@ -528,20 +573,22 @@ static void sprites_draw(void) {
         }
 
         /* top row: two side-by-side 8x8 sprites */
-        SMS_addSprite((unsigned char)dave.px,      (unsigned char)dave.py,      dave_tile);
-        SMS_addSprite((unsigned char)(dave.px + 8),(unsigned char)dave.py,      dave_tile + 1);
+        SMS_addSprite((unsigned char)dave_screen_x, (unsigned char)dave.py,     dave_tile);
+        SMS_addSprite((unsigned char)(dave_screen_x + 8),(unsigned char)dave.py, dave_tile + 1);
         /* bottom row */
-        SMS_addSprite((unsigned char)dave.px,      (unsigned char)(dave.py + 8),dave_tile + 2);
-        SMS_addSprite((unsigned char)(dave.px + 8),(unsigned char)(dave.py + 8),dave_tile + 3);
+        SMS_addSprite((unsigned char)dave_screen_x, (unsigned char)(dave.py + 8),dave_tile + 2);
+        SMS_addSprite((unsigned char)(dave_screen_x + 8),(unsigned char)(dave.py + 8),dave_tile + 3);
+        } /* on-screen check */
     }
 
     /* Enemy: 2x2 sprite (4 tiles) like Dave */
     if (enemy.alive) {
+        signed int esx = enemy.px - (signed int)camera_x;
         unsigned char et = (enemy.angle & 0x10) ? SPR_ENEMY1 : SPR_ENEMY0;
-        SMS_addSprite((unsigned char)enemy.px,      (unsigned char)enemy.py,      et);
-        SMS_addSprite((unsigned char)(enemy.px + 8),(unsigned char)enemy.py,      et + 1);
-        SMS_addSprite((unsigned char)enemy.px,      (unsigned char)(enemy.py + 8),et + 2);
-        SMS_addSprite((unsigned char)(enemy.px + 8),(unsigned char)(enemy.py + 8),et + 3);
+        SMS_addSprite((unsigned char)esx,      (unsigned char)enemy.py,      et);
+        SMS_addSprite((unsigned char)(esx + 8),(unsigned char)enemy.py,      et + 1);
+        SMS_addSprite((unsigned char)esx,      (unsigned char)(enemy.py + 8),et + 2);
+        SMS_addSprite((unsigned char)(esx + 8),(unsigned char)(enemy.py + 8),et + 3);
     } else if (enemy.exploding) {
         unsigned char et = (enemy.expl_timer & 0x04) ? SPR_EXPL0 : SPR_EXPL1;
         SMS_addSprite((unsigned char)enemy.px,      (unsigned char)enemy.py,      et);
@@ -552,7 +599,7 @@ static void sprites_draw(void) {
 
     /* Bullet */
     if (bullet.active) {
-        SMS_addSprite((unsigned char)bullet.px, (unsigned char)bullet.py, SPR_BULLET);
+        SMS_addSprite((unsigned char)(bullet.px - (signed int)camera_x), (unsigned char)bullet.py, SPR_BULLET);
     }
 
     SMS_copySpritestoSAT();
@@ -668,6 +715,40 @@ void main(void) {
                 level_init(next);
             }
             continue;
+        }
+
+        /* ── camera update ── */
+        {
+            /* Dave's screen-relative X = world px minus camera */
+            signed int dave_screen_x = dave.px - (signed int)camera_x;
+            /* Scroll right: Dave past 3/4 screen and level not at right edge */
+            if (dave_screen_x > 192 && camera_x + 256 < (unsigned int)(LEVEL_SMS_COLS * 8)) {
+                camera_x += 8;
+                /* Load new right-edge column into name table ring buffer */
+                {
+                    unsigned char new_col = (unsigned char)((camera_x / 8 + 31) % LEVEL_SMS_COLS);
+                    unsigned char nt_col  = (unsigned char)((camera_x / 8 + 31) % SCREEN_TILE_W);
+                    unsigned char r;
+                    for (r = 0; r < MAP_ROWS; r++) {
+                        unsigned int idx = ((unsigned int)r * MAP_COLS + new_col) * 2;
+                        SMS_setTileatXY(nt_col, r, ram_map[idx]);
+                    }
+                }
+            }
+            /* Scroll left: Dave past 1/4 screen and not at left edge */
+            else if (dave_screen_x < 64 && camera_x >= 8) {
+                camera_x -= 8;
+                {
+                    unsigned char new_col = (unsigned char)((camera_x / 8) % LEVEL_SMS_COLS);
+                    unsigned char nt_col  = (unsigned char)((camera_x / 8) % SCREEN_TILE_W);
+                    unsigned char r;
+                    for (r = 0; r < MAP_ROWS; r++) {
+                        unsigned int idx = ((unsigned int)r * MAP_COLS + new_col) * 2;
+                        SMS_setTileatXY(nt_col, r, ram_map[idx]);
+                    }
+                }
+            }
+            SMS_setBGScrollX((unsigned char)(256 - ((camera_x) & 0xFF)));
         }
 
         /* ── render ── */
