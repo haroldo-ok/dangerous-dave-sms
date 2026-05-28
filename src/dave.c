@@ -372,7 +372,6 @@ static unsigned char edge_blocks_up(signed int x0, signed int y0,
 
 static void dave_update(unsigned int keys) {
     unsigned char can_left, can_right, can_up, on_ground;
-    unsigned char tx, ty;
 
     if (!dave.alive) return;
 
@@ -435,14 +434,20 @@ static void dave_update(unsigned int keys) {
     if (dave.py < 0)         dave.py = 0;
     if (dave.py > MAP_ROWS * TILE_H - 16) dave.py = MAP_ROWS * TILE_H - 16;
 
-    /* collect coins */
-    tx = (unsigned char)((unsigned int)(dave.px + 8) >> 3);
-    ty = (unsigned char)((unsigned int)(dave.py + 8) >> 3);
+    /* collect coins — AABB overlap between Dave (16x16) and collectible (16x16).
+     * Collectible TL tile = (tile_x, tile_y), so its pixel rect is
+     * [tile_x*8 .. tile_x*8+16) x [tile_y*8 .. tile_y*8+16).
+     * Dave world pixel rect = [dave.px .. dave.px+16) x [dave.py .. dave.py+16).
+     * AABB overlap: no gap on either axis. */
     {
         unsigned char i;
         for (i = 0; i < 10; i++) {
-            if (!coins[i].collected &&
-                tx == coins[i].tile_x && ty == coins[i].tile_y) {
+            signed int cx, cy;
+            if (coins[i].collected) continue;
+            cx = (signed int)coins[i].tile_x * 8;
+            cy = (signed int)coins[i].tile_y * 8;
+            if (dave.px + 14 >= cx && dave.px + 2 <= cx + 16 &&
+                dave.py + 14 >= cy && dave.py + 2 <= cy + 16) {
                 coins[i].collected = 1;
                 tile_clear_at(coins[i].tile_x, coins[i].tile_y);
                 score_add(100);
@@ -452,12 +457,17 @@ static void dave_update(unsigned int keys) {
     }
 
     /* collect key */
-    if (!key_collected &&
-        tx == key_item.tile_x && ty == key_item.tile_y) {
-        key_collected = 1;
-        tile_clear_at(key_item.tile_x, key_item.tile_y);
-        score_add(500);
-        hud_update();
+    {
+        signed int kx = (signed int)key_item.tile_x * 8;
+        signed int ky = (signed int)key_item.tile_y * 8;
+        if (!key_collected &&
+            dave.px + 14 >= kx && dave.px + 2 <= kx + 16 &&
+            dave.py + 14 >= ky && dave.py + 2 <= ky + 16) {
+            key_collected = 1;
+            tile_clear_at(key_item.tile_x, key_item.tile_y);
+            score_add(500);
+            hud_update();
+        }
     }
 
     /* check door (bottom-right area – tile type TILE_DOOR) */
