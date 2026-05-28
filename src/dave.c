@@ -37,7 +37,7 @@
 #define SCREEN_H        192
 #define TILE_W          8
 #define TILE_H          8
-#define MAP_COLS    80  /* 40 orig cols x2 */
+#define MAP_COLS    96  /* 48 orig cols x2, shared by all levels */
 #define MAP_ROWS    22     /* playfield rows (rows 22-23 = HUD) */
 
 /* sprite tile indices */
@@ -127,7 +127,7 @@ static Coin    key_item;
 static unsigned char current_level;
 static unsigned int  camera_x;        /* camera left edge in SMS pixels (multiple of 8) */
 #define SCREEN_TILE_W   32            /* SMS screen = 32 tiles = 256px wide */
-#define LEVEL_SMS_COLS  80            /* map width in SMS tile columns */
+#define LEVEL_SMS_COLS  level_sms_cols[current_level]  /* per-level width */
 static unsigned char lives;
 static unsigned int  score;
 static unsigned char level_complete;
@@ -207,16 +207,18 @@ static unsigned char tile_blocks_up(signed int px, signed int py) {
 }
 
 static void tile_clear_at(unsigned char tx, unsigned char ty) {
-    /* Each collectible is a 2x2 block of SMS tiles — clear all four */
+    /* Each collectible is a 2x2 block of SMS tiles — clear all four.
+     * SMS_setTileatXY addresses the VDP name table (32 cols, ring buffer).
+     * Name table col = world_col % 32. */
     unsigned char dx, dy;
     for (dy = 0; dy < 2; dy++) {
         for (dx = 0; dx < 2; dx++) {
-            unsigned char cx = tx + dx;
-            unsigned char cy = ty + dy;
-            unsigned int idx = (cy * (unsigned int)MAP_COLS + cx) * 2;
+            unsigned char wx = tx + dx;  /* world tile col */
+            unsigned char wy = ty + dy;  /* world tile row */
+            unsigned int idx = (wy * (unsigned int)MAP_COLS + wx) * 2;
             ram_map[idx]     = 0;
             ram_map[idx + 1] = 0;
-            SMS_setTileatXY(cx, cy, 0);
+            SMS_setTileatXY(wx % 32, wy, 0);  /* ring-buffer col */
         }
     }
 }
@@ -304,11 +306,11 @@ static void level_init(unsigned char lv) {
     {
         /* coin positions per level – tile coords */
         static const unsigned char coin_pos[3][10][2] = {
-            /* level 0: house diamonds (world tile coords) */
+            /* level 0 (orig lv1 house, 80 SMS cols) */
             {{2,3},{34,3},{6,5},{14,5},{2,9},{6,9},{34,9},{2,13},{6,13},{14,13}},
-            /* level 1: gems */
-            {{2,3},{14,3},{40,3},{56,11},{14,11},{2,15},{40,15},{56,15},{2,17},{14,17}},
-            /* level 2: gems near start */
+            /* level 1 (orig lv2, 96 SMS cols) — key at (26,11), door at (92,3) */
+            {{2,3},{14,3},{40,3},{2,7},{14,7},{2,11},{40,11},{60,11},{2,15},{40,15}},
+            /* level 2 (orig lv3, 80 SMS cols starting at orig col 60) */
             {{74,9},{12,17},{8,7},{10,7},{14,7},{20,7},{24,7},{28,7},{32,7},{36,7}},
         };
         for (i = 0; i < 10; i++) {
@@ -446,8 +448,8 @@ static void dave_update(unsigned int keys) {
             if (coins[i].collected) continue;
             cx = (signed int)coins[i].tile_x * 8;
             cy = (signed int)coins[i].tile_y * 8;
-            if (dave.px + 14 >= cx && dave.px + 2 <= cx + 16 &&
-                dave.py + 14 >= cy && dave.py + 2 <= cy + 16) {
+            if (dave.px + 15 >= cx && dave.px <= cx + 15 &&
+                dave.py + 15 >= cy && dave.py <= cy + 15) {
                 coins[i].collected = 1;
                 tile_clear_at(coins[i].tile_x, coins[i].tile_y);
                 score_add(100);
@@ -461,8 +463,8 @@ static void dave_update(unsigned int keys) {
         signed int kx = (signed int)key_item.tile_x * 8;
         signed int ky = (signed int)key_item.tile_y * 8;
         if (!key_collected &&
-            dave.px + 14 >= kx && dave.px + 2 <= kx + 16 &&
-            dave.py + 14 >= ky && dave.py + 2 <= ky + 16) {
+            dave.px + 15 >= kx && dave.px <= kx + 15 &&
+            dave.py + 15 >= ky && dave.py <= ky + 15) {
             key_collected = 1;
             tile_clear_at(key_item.tile_x, key_item.tile_y);
             score_add(500);
