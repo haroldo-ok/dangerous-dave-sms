@@ -267,8 +267,15 @@ static void level_init(unsigned char lv) {
     }
 
     /* Dave starting position (scaled from 640x480 → 256x192, ~0.4) */
-    dave.px        = 16;  /* col 2 = first open tile after left wall */
-    dave.py        = 152;  /* above floor: py+16=168 = row 21 top */
+    /* see per-level start below */
+    /* Dave start position per level (from original DAVE.EXE init state data) */
+    {
+        static const unsigned char dave_start_px[3] = {24, 16, 16};  /* col*8 */
+        static const unsigned char dave_start_row[3] = {17, 17, 11}; /* SMS tile row */
+        dave.px = dave_start_px[lv];
+        /* Position Dave just above the floor of his starting row */
+        dave.py = (signed int)dave_start_row[lv] * 8 - 16;
+    }
     dave.dir      = 1;
     dave.frame    = 0;
     dave.jump_left= 0;
@@ -280,12 +287,12 @@ static void level_init(unsigned char lv) {
     {
         /* coin positions per level – tile coords */
         static const unsigned char coin_pos[3][10][2] = {
-            /* level 0: gems above two platforms */
-            {{5,4},{6,4},{7,4},{8,4},{9,4},{10,4},{16,4},{17,4},{18,4},{19,4}},
-            /* level 1: scattered gems */
-            {{2,3},{3,3},{4,3},{7,3},{8,3},{9,3},{12,3},{13,3},{14,3},{17,3}},
-            /* level 2: upper and lower gems */
-            {{4,3},{5,3},{6,3},{8,3},{9,3},{10,3},{12,3},{13,3},{7,16},{8,16}},
+            /* level 0 (orig lv1): house diamonds */
+            {{2,3},{18,3},{4,5},{8,5},{16,5},{4,6},{8,6},{16,6},{2,9},{18,9}},
+            /* level 1 (orig lv2): scattered gems */
+            {{2,3},{8,3},{21,3},{9,15},{17,15},{29,11},{2,9},{2,10},{8,9},{8,10}},
+            /* level 2 (orig lv3): none mapped as coins (level has gun/jetpack) */
+            {{4,9},{4,10},{8,9},{8,10},{12,9},{12,10},{16,9},{16,10},{20,9},{20,10}},
         };
         for (i = 0; i < 10; i++) {
             coins[i].tile_x    = coin_pos[lv][i][0];
@@ -296,7 +303,7 @@ static void level_init(unsigned char lv) {
 
     /* key position */
     {
-        static const unsigned char key_pos[3][2] = {{28,11},{7,7},{2,8}};
+        static const unsigned char key_pos[3][2] = {{12,5},{14,11},{8,17}};
         key_item.tile_x    = key_pos[lv][0];
         key_item.tile_y    = key_pos[lv][1];
         key_item.collected = 0;
